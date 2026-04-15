@@ -1,0 +1,863 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Leadership Profile Tool</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;}
+body{font-family:'Helvetica Neue',system-ui,-apple-system,sans-serif;background:#f8fafc;min-height:100vh;color:#0f172a;}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+<script type="text/babel">
+const {useState, useMemo, useRef, useEffect, useCallback} = React;
+
+const DIMENSIONS = [
+  { id: "vision", label: "Strategic Vision", short: "Vision", pillar: 1,
+    low: "Focuses on short-term targets and immediate priorities",
+    high: "Articulates compelling long-term direction; connects decisions to future state" },
+  { id: "change", label: "Change Management", short: "Change", pillar: 1,
+    low: "Prefers incremental adjustment within existing structures",
+    high: "Drives systemic transformation; builds momentum for institutional redesign" },
+  { id: "talent", label: "Talent & Team Building", short: "Talent", pillar: 1,
+    low: "Relies on existing team structures and inherited appointments",
+    high: "Actively recruits, develops, and empowers high-performing diverse teams" },
+  { id: "decision", label: "Decision-Making Style", short: "Decisions", pillar: 2,
+    low: "Consensus-seeking; avoids unilateral action; defers to group process",
+    high: "Decisive under ambiguity; comfortable with calculated risk and bold calls" },
+  { id: "crisis", label: "Crisis Leadership", short: "Crisis", pillar: 2,
+    low: "Limited crisis exposure; primarily steady-state management",
+    high: "Proven high-stakes crisis management; innovation under pressure" },
+  { id: "communication", label: "Communication & Influence", short: "Comms", pillar: 2,
+    low: "Internal-facing; limited public presence or narrative control",
+    high: "Compelling public communicator; shapes narratives across diverse audiences" },
+  { id: "innovation", label: "Innovation & Technology", short: "Innovation", pillar: 3,
+    low: "Focuses on optimising existing systems and processes",
+    high: "Champions emerging technologies; fosters experimentation and digital transformation" },
+  { id: "execution", label: "Operational Execution", short: "Execution", pillar: 3,
+    low: "Delegates operations; limited hands-on delivery track record",
+    high: "Strong execution discipline; translates strategy into measurable outcomes" },
+  { id: "stakeholder", label: "Stakeholder Management", short: "Stakeholders", pillar: 4,
+    low: "Manages upward; limited engagement beyond immediate hierarchy",
+    high: "Builds broad coalitions; engages communities, partners, and external actors" },
+  { id: "culture", label: "Culture & Inclusion", short: "Culture", pillar: 4,
+    low: "Maintains existing culture; limited focus on equity or belonging",
+    high: "Actively shapes inclusive culture; champions equity, psychological safety, and voice" },
+  { id: "ethics", label: "Ethics & Accountability", short: "Ethics", pillar: 4,
+    low: "Follows established compliance requirements without emphasis",
+    high: "Sets high ethical standards; models transparency and personal accountability" },
+];
+
+const PILLARS = [
+  { id: 1, name: "Strategic Direction", color: "#2171D4" },
+  { id: 2, name: "Executive Capacity", color: "#12A67C" },
+  { id: 3, name: "Delivery & Innovation", color: "#E08B18" },
+  { id: 4, name: "People & Culture", color: "#C43990" },
+];
+
+const PILLAR_COLORS = { 1: "#2171D4", 2: "#12A67C", 3: "#E08B18", 4: "#C43990" };
+
+function axisColor(score) {
+  const t = Math.max(0, Math.min(1, score / 10));
+  const r = Math.round(33 + t * (18 - 33));
+  const g = Math.round(113 + t * (166 - 113));
+  const b = Math.round(212 + t * (124 - 212));
+  return "rgb(" + r + "," + g + "," + b + ")";
+}
+
+const CANDIDATE_COLORS = [
+  "#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9",
+  "#D55E00", "#F0E442", "#000000", "#8C564B", "#377EB8",
+];
+
+const SOURCE_TYPES = [
+  { id: "interview", label: "Interview / Assessment" },
+  { id: "observation", label: "Direct Observation" },
+  { id: "reference", label: "Reference / 360 Feedback" },
+  { id: "portfolio", label: "Portfolio / Track Record" },
+];
+
+const SAMPLE_CANDIDATES = [
+  {
+    id: "c1", name: "Candidate A (Demo)", color: "#0072B2",
+    source: "interview",
+    scores: { vision: 7, change: 8, talent: 6, decision: 8, crisis: 5, communication: 7, innovation: 9, execution: 6, stakeholder: 8, culture: 9, ethics: 8 },
+    notes: "Demonstrates transformative orientation across most dimensions, with particular strength in people and culture.",
+  },
+  {
+    id: "c2", name: "Candidate B (Demo)", color: "#E69F00",
+    source: "interview",
+    scores: { vision: 4, change: 5, talent: 7, decision: 5, crisis: 8, communication: 4, innovation: 5, execution: 7, stakeholder: 4, culture: 5, ethics: 6 },
+    notes: "More operational orientation with notable crisis leadership experience and strong execution track record.",
+  },
+];
+
+function avg(scores) {
+  const vals = Object.values(scores).filter(v => v != null && v > 0);
+  return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 5;
+}
+
+function pillarAvg(scores, pillarId) {
+  const dims = DIMENSIONS.filter(d => d.pillar === pillarId);
+  const vals = dims.map(d => scores[d.id]).filter(v => v != null && v > 0);
+  return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 5;
+}
+
+/* === RADAR CHART === */
+function RadarChart({ candidate, size, compares }) {
+  size = size || 360;
+  compares = compares || [];
+  const cx = size / 2;
+  const cy = size / 2;
+  const maxR = size * 0.34;
+  const labelR = size * 0.46;
+  const n = DIMENSIONS.length;
+
+  function polarToCart(angle, r) {
+    const a = angle - Math.PI / 2;
+    return { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) };
+  }
+
+  const angles = DIMENSIONS.map(function(_, i) { return (2 * Math.PI * i) / n; });
+
+  const rings = [2, 4, 6, 8, 10];
+  const gridLines = rings.map(function(v) {
+    const r = (v / 10) * maxR;
+    const pts = angles.map(function(a) { return polarToCart(a, r); });
+    return pts.map(function(p) { return p.x + "," + p.y; }).join(" ");
+  });
+
+  const spokes = angles.map(function(a) { return polarToCart(a, maxR); });
+
+  function dataPolygon(scores, color) {
+    const pts = DIMENSIONS.map(function(d, i) {
+      const v = scores[d.id] || 0;
+      const r = (v / 10) * maxR;
+      return polarToCart(angles[i], r);
+    });
+    const pathStr = pts.map(function(p) { return p.x + "," + p.y; }).join(" ");
+    return { pts: pts, pathStr: pathStr, color: color };
+  }
+
+  const mainPoly = dataPolygon(candidate.scores, candidate.color);
+  const comparePolys = compares.map(function(c) { return dataPolygon(c.scores, c.color); });
+
+  const labels = DIMENSIONS.map(function(d, i) {
+    const p = polarToCart(angles[i], labelR);
+    const pillarColor = PILLAR_COLORS[d.pillar];
+    var textAnchor = "middle";
+    if (p.x < cx - 10) textAnchor = "end";
+    else if (p.x > cx + 10) textAnchor = "start";
+    return { id: d.id, short: d.short, x: p.x, y: p.y, textAnchor: textAnchor, pillarColor: pillarColor };
+  });
+
+  const dashPatterns = ["4 3", "8 4", "2 4", "6 2 2 2", "10 4 2 4"];
+
+  return (
+    <svg width={size} height={size} viewBox={"0 0 " + size + " " + size} style={{ overflow: "visible" }}>
+      {PILLARS.map(function(p) {
+        const dims = DIMENSIONS.filter(function(d) { return d.pillar === p.id; });
+        const firstIdx = DIMENSIONS.indexOf(dims[0]);
+        const lastIdx = DIMENSIONS.indexOf(dims[dims.length - 1]);
+        const startAngle = angles[firstIdx] - Math.PI / n;
+        const endAngle = angles[lastIdx] + Math.PI / n;
+        const arcR = maxR + 6;
+        const start = polarToCart(startAngle, arcR);
+        const end = polarToCart(endAngle, arcR);
+        const largeArc = (endAngle - startAngle) > Math.PI ? 1 : 0;
+        const pathD = "M " + start.x + " " + start.y + " A " + arcR + " " + arcR + " 0 " + largeArc + " 1 " + end.x + " " + end.y;
+        return <path key={p.id} d={pathD} fill="none" stroke={p.color} strokeWidth={4} strokeOpacity={0.5} strokeLinecap="round" />;
+      })}
+      {gridLines.map(function(pts, i) {
+        return <polygon key={i} points={pts} fill="none" stroke="#e5e7eb" strokeWidth={i === 4 ? 1.2 : 0.6} />;
+      })}
+      {spokes.map(function(p, i) {
+        return <line key={i} x1={cx} y1={cy} x2={p.x} y2={p.y} stroke="#e5e7eb" strokeWidth={0.6} />;
+      })}
+      {[2, 4, 6, 8, 10].map(function(v) {
+        const r = (v / 10) * maxR;
+        return <text key={v} x={cx + 4} y={cy - r + 4} fontSize={10} fill="#999" fontFamily="monospace">{v}</text>;
+      })}
+      {comparePolys.map(function(cp, i) {
+        return <g key={i}><polygon points={cp.pathStr} fill={cp.color} fillOpacity={0.08} stroke={cp.color} strokeWidth={1.5} strokeDasharray={dashPatterns[i % dashPatterns.length]} /></g>;
+      })}
+      <polygon points={mainPoly.pathStr} fill={candidate.color} fillOpacity={0.2} stroke={candidate.color} strokeWidth={2.5} />
+      {mainPoly.pts.map(function(p, i) {
+        return <circle key={i} cx={p.x} cy={p.y} r={4} fill={candidate.color} stroke="#fff" strokeWidth={1.5} />;
+      })}
+      {labels.map(function(l, i) {
+        return <text key={i} x={l.x} y={l.y} textAnchor={l.textAnchor} dominantBaseline="central" fontSize={12.5} fontWeight={700} fill={l.pillarColor} fontFamily="'Helvetica Neue', system-ui, sans-serif">{l.short}</text>;
+      })}
+    </svg>
+  );
+}
+
+/* === AXIS DOT === */
+function AxisDot({ c, isSelected, dotR, onCandidateClick }) {
+  const [hovered, setHovered] = useState(false);
+  const posColor = axisColor(c.x * 10);
+  const shortName = c.name.length > 14 ? c.name.slice(0, 12) + "\u2026" : c.name;
+  const overall = avg(c.scores);
+  const isStacked = c.row > 0;
+
+  return (
+    <div
+      onClick={function() { if (onCandidateClick) onCandidateClick(c); }}
+      onMouseEnter={function() { setHovered(true); }}
+      onMouseLeave={function() { setHovered(false); }}
+      style={{
+        position: "absolute", left: (c.x * 100) + "%", bottom: 6 + c.row * 62,
+        transform: "translateX(-50%)", display: "flex", flexDirection: "column",
+        alignItems: "center", cursor: "pointer", transition: "all 0.2s ease",
+        zIndex: hovered ? 20 : 1,
+      }}
+    >
+      {isStacked && (
+        <div style={{
+          position: "absolute", bottom: -6, left: "50%", transform: "translateX(-50%)",
+          width: 1, height: c.row * 62 - 20, borderLeft: "1px dashed #cbd5e1", pointerEvents: "none",
+        }} />
+      )}
+      {hovered && (
+        <div style={{
+          position: "absolute", bottom: "100%", left: "50%", transform: "translateX(-50%)",
+          marginBottom: 8, background: "#1e293b", color: "#fff", borderRadius: 8,
+          padding: "10px 14px", whiteSpace: "nowrap", boxShadow: "0 4px 16px rgba(0,0,0,.25)",
+          zIndex: 30, pointerEvents: "none",
+        }}>
+          <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 4 }}>{c.name}</div>
+          <div style={{ fontSize: 11, color: "#94a3b8", marginBottom: 6 }}>Overall: {overall.toFixed(1)} / 10</div>
+          <div style={{ display: "flex", gap: 8 }}>
+            {PILLARS.map(function(p) {
+              return (
+                <div key={p.id} style={{ textAlign: "center" }}>
+                  <div style={{ fontSize: 9, color: p.color, fontWeight: 600, marginBottom: 2 }}>{p.name.split(" ")[0]}</div>
+                  <div style={{ fontSize: 12, fontWeight: 800, color: "#fff" }}>{pillarAvg(c.scores, p.id).toFixed(1)}</div>
+                </div>
+              );
+            })}
+          </div>
+          <div style={{ fontSize: 10, color: "#64748b", marginTop: 4, fontStyle: "italic" }}>Click to expand details</div>
+          <div style={{ position: "absolute", bottom: -5, left: "50%", transform: "translateX(-50%)", width: 0, height: 0, borderLeft: "6px solid transparent", borderRight: "6px solid transparent", borderTop: "6px solid #1e293b" }} />
+        </div>
+      )}
+      <div style={{
+        width: dotR * 2 + 4, height: dotR * 2 + 4, borderRadius: "50%", background: posColor,
+        display: "flex", alignItems: "center", justifyContent: "center",
+        boxShadow: isSelected ? "0 0 0 3px " + posColor + "40, 0 2px 10px " + c.color + "35" : hovered ? "0 0 0 3px " + c.color + "30, 0 2px 8px rgba(0,0,0,0.15)" : "0 1px 3px rgba(0,0,0,0.12)",
+        transition: "all 0.2s ease", opacity: isSelected || hovered ? 1 : 0.85,
+        transform: hovered ? "scale(1.1)" : "scale(1)",
+      }}>
+        <div style={{ width: dotR * 2, height: dotR * 2, borderRadius: "50%", background: c.color, display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <span style={{ fontSize: 12, fontWeight: 800, color: "#fff" }}>{overall.toFixed(1)}</span>
+        </div>
+      </div>
+      <div style={{
+        fontSize: hovered ? 12 : 10, fontWeight: 700, color: c.color, whiteSpace: "nowrap",
+        marginTop: 3, opacity: isSelected || hovered ? 1 : 0.75,
+        maxWidth: hovered ? "none" : 90, overflow: hovered ? "visible" : "hidden",
+        textOverflow: hovered ? "unset" : "ellipsis", textAlign: "center", transition: "all 0.15s ease",
+      }}>
+        {hovered ? c.name : shortName}
+      </div>
+    </div>
+  );
+}
+
+/* === AXIS STRIP === */
+function AxisStrip({ candidates, onCandidateClick, selectedId }) {
+  const dotR = 18;
+  const positioned = useMemo(function() {
+    const sorted = [].concat(candidates).sort(function(a, b) { return avg(a.scores) - avg(b.scores); });
+    const placed = [];
+    sorted.forEach(function(c) {
+      const x = avg(c.scores) / 10;
+      var row = 0;
+      while (placed.some(function(p) { return Math.abs(p.x - x) < 0.05 && p.row === row; })) { row++; }
+      placed.push(Object.assign({}, c, { x: x, row: row }));
+    });
+    return placed;
+  }, [candidates]);
+
+  const maxRow = Math.max.apply(null, [0].concat(positioned.map(function(p) { return p.row; })));
+
+  return (
+    <div style={{ width: "100%", padding: "0 16px", boxSizing: "border-box" }}>
+      <div style={{ position: "relative", height: 80 + maxRow * 62, marginBottom: 4 }}>
+        {positioned.map(function(c) {
+          return <AxisDot key={c.id} c={c} isSelected={selectedId === c.id} dotR={dotR} onCandidateClick={onCandidateClick} />;
+        })}
+      </div>
+      <div style={{ height: 8, borderRadius: 4, background: "linear-gradient(to right, #2171D4 0%, #1A8CA8 50%, #12A67C 100%)", position: "relative" }}>
+        {[0, 5, 10].map(function(v) {
+          return <div key={v} style={{ position: "absolute", left: (v / 10) * 100 + "%", top: -2, width: 1, height: 10, background: v === 5 ? "#94a3b8" : "transparent" }} />;
+        })}
+      </div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginTop: 10, padding: "0 2px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+          <svg width="16" height="16" viewBox="0 0 16 16" style={{ flexShrink: 0 }}><rect x="3" y="3" width="10" height="10" rx="1" fill="none" stroke="#2171D4" strokeWidth="1.5" /></svg>
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 700, color: "#2171D4", letterSpacing: 0.4, lineHeight: 1.2 }}>Operational</div>
+            <div style={{ fontSize: 10, color: "#6a9ad4", fontWeight: 500 }}>Steady-State Manager</div>
+          </div>
+        </div>
+        <div style={{ fontSize: 11, color: "#bbb", fontWeight: 600, fontFamily: "monospace", alignSelf: "center" }}>0 ——— 5 ——— 10</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 5, textAlign: "right" }}>
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 700, color: "#12A67C", letterSpacing: 0.4, lineHeight: 1.2 }}>Transformative</div>
+            <div style={{ fontSize: 10, color: "#5dba98", fontWeight: 500 }}>Change-Driving Leader</div>
+          </div>
+          <svg width="16" height="16" viewBox="0 0 16 16" style={{ flexShrink: 0 }}><polygon points="8,2 14,14 2,14" fill="none" stroke="#12A67C" strokeWidth="1.5" /></svg>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* === CSV UTILITIES === */
+function generateCSVTemplate() {
+  const header = ["Name", "Source", "Notes"].concat(DIMENSIONS.map(function(d) { return d.id; })).join(",");
+  const exampleRow = ['"Example Candidate"', "interview", '"Assessment notes"'].concat(DIMENSIONS.map(function() { return "5"; })).join(",");
+  return header + "\n" + exampleRow;
+}
+
+function downloadCSVTemplate() {
+  const csv = generateCSVTemplate();
+  const blob = new Blob([csv], { type: "text/csv" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "leadership-profile-template.csv";
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function exportCandidatesCSV(candidates) {
+  const header = ["Name", "Source", "Notes"].concat(DIMENSIONS.map(function(d) { return d.id; })).join(",");
+  const rows = candidates.map(function(c) {
+    return [
+      '"' + (c.name || "").replace(/"/g, "'") + '"',
+      c.source || "interview",
+      '"' + (c.notes || "").replace(/"/g, "'") + '"'
+    ].concat(DIMENSIONS.map(function(d) { return c.scores[d.id] || 0; })).join(",");
+  });
+  const csv = header + "\n" + rows.join("\n");
+  const blob = new Blob([csv], { type: "text/csv" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "leadership-profiles-" + new Date().toISOString().slice(0, 10) + ".csv";
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function parseCSVImport(text) {
+  const lines = text.split("\n").filter(function(l) { return l.trim() && !l.trim().startsWith("#"); });
+  if (lines.length < 2) return null;
+  const rawHeader = lines[0];
+  const header = [];
+  var cur = "", inQ = false;
+  for (var i = 0; i < rawHeader.length; i++) {
+    var ch = rawHeader[i];
+    if (ch === '"') { inQ = !inQ; }
+    else if (ch === "," && !inQ) { header.push(cur.trim().toLowerCase()); cur = ""; }
+    else { cur += ch; }
+  }
+  header.push(cur.trim().toLowerCase());
+  const nameIdx = header.indexOf("name");
+  if (nameIdx < 0) return null;
+  const sourceIdx = header.indexOf("source");
+  const notesIdx = header.indexOf("notes");
+  const dimIdxMap = {};
+  DIMENSIONS.forEach(function(d) { const idx = header.indexOf(d.id.toLowerCase()); if (idx >= 0) dimIdxMap[d.id] = idx; });
+  const shuffledColors = [].concat(CANDIDATE_COLORS).sort(function() { return Math.random() - 0.5; });
+  const cands = [];
+  for (var i = 1; i < lines.length; i++) {
+    const parts = []; var c2 = "", q = false;
+    for (var j = 0; j < lines[i].length; j++) {
+      var ch2 = lines[i][j];
+      if (ch2 === '"') { q = !q; }
+      else if (ch2 === "," && !q) { parts.push(c2); c2 = ""; }
+      else { c2 += ch2; }
+    }
+    parts.push(c2);
+    const name = (parts[nameIdx] || "").trim();
+    if (!name) continue;
+    const scores = {};
+    DIMENSIONS.forEach(function(d) {
+      if (dimIdxMap[d.id] != null) { scores[d.id] = Math.max(0, Math.min(10, Number(parts[dimIdxMap[d.id]]) || 0)); }
+      else { scores[d.id] = 5; }
+    });
+    cands.push({
+      id: "csv" + Date.now() + "_" + i, name: name,
+      source: sourceIdx >= 0 ? (parts[sourceIdx] || "interview").trim() : "interview",
+      color: shuffledColors[cands.length % shuffledColors.length],
+      notes: notesIdx >= 0 ? (parts[notesIdx] || "").trim() : "",
+      scores: scores,
+    });
+  }
+  return cands.length > 0 ? cands : null;
+}
+
+/* === CANDIDATE CARD === */
+function CandidateCard({ candidate, allCandidates, onEdit, onDelete, forceExpanded, onToggle, cardRef }) {
+  const expanded = forceExpanded;
+  const [compareIds, setCompareIds] = useState([]);
+  const compares = compareIds.map(function(id) { return allCandidates.find(function(c) { return c.id === id; }); }).filter(Boolean);
+  const overall = avg(candidate.scores);
+
+  function toggleCompare(id) {
+    setCompareIds(function(prev) { return prev.includes(id) ? prev.filter(function(x) { return x !== id; }) : [].concat(prev, [id]); });
+  }
+
+  return (
+    <div ref={cardRef} style={{
+      background: "#fff", borderRadius: 12,
+      border: expanded ? "2px solid " + candidate.color + "40" : "2px solid " + candidate.color + "18",
+      overflow: "hidden", transition: "all 0.2s ease",
+    }}>
+      <div onClick={function() { onToggle(candidate.id); }} style={{
+        padding: "16px 20px", display: "flex", alignItems: "center", gap: 14,
+        cursor: "pointer", borderLeft: "4px solid " + candidate.color,
+      }}>
+        <div style={{ width: 42, height: 42, borderRadius: "50%", background: candidate.color, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+          <span style={{ fontSize: 14, fontWeight: 800, color: "#fff" }}>{overall.toFixed(1)}</span>
+        </div>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: 16, fontWeight: 700, color: "#0f172a", lineHeight: 1.2 }}>{candidate.name}</div>
+          <div style={{ fontSize: 12, color: "#94a3b8", fontWeight: 500, marginTop: 3 }}>
+            Source: {(SOURCE_TYPES.find(function(s) { return s.id === candidate.source; }) || {}).label || "Interview"}
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 4, alignItems: "flex-end", height: 32 }}>
+          {PILLARS.map(function(p) {
+            const val = pillarAvg(candidate.scores, p.id);
+            return <div key={p.id} title={p.name} style={{ width: 10, height: (val / 10) * 100 + "%", background: p.color, borderRadius: 2, minHeight: 3 }} />;
+          })}
+        </div>
+        <svg width="18" height="18" viewBox="0 0 16 16" style={{ transform: expanded ? "rotate(180deg)" : "rotate(0deg)", transition: "transform 0.2s ease", flexShrink: 0 }}>
+          <polyline points="4,6 8,10 12,6" fill="none" stroke="#94a3b8" strokeWidth="2" />
+        </svg>
+      </div>
+      {expanded && (
+        <div style={{ padding: "0 20px 20px", borderLeft: "4px solid " + candidate.color }}>
+          {allCandidates.length > 1 && (
+            <div style={{ marginBottom: 14 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 8 }}>Overlay candidates:</div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {allCandidates.filter(function(c) { return c.id !== candidate.id; }).map(function(c) {
+                  const active = compareIds.includes(c.id);
+                  return (
+                    <button key={c.id} onClick={function() { toggleCompare(c.id); }} style={{
+                      display: "flex", alignItems: "center", gap: 6, padding: "5px 12px", borderRadius: 20,
+                      border: active ? "2px solid " + c.color : "2px solid #e2e8f0",
+                      background: active ? c.color + "12" : "#fff", cursor: "pointer", fontFamily: "inherit",
+                      fontSize: 12, fontWeight: 600, color: active ? c.color : "#94a3b8", transition: "all 0.15s ease",
+                    }}>
+                      <div style={{ width: 10, height: 10, borderRadius: "50%", background: active ? c.color : "#e2e8f0", transition: "all 0.15s ease" }} />
+                      {c.name}
+                    </button>
+                  );
+                })}
+                {compareIds.length > 0 && (
+                  <button onClick={function() { setCompareIds([]); }} style={{
+                    padding: "5px 10px", borderRadius: 20, border: "1px solid #e2e8f0", background: "#f8fafc",
+                    cursor: "pointer", fontFamily: "inherit", fontSize: 11, fontWeight: 500, color: "#94a3b8",
+                  }}>Clear all</button>
+                )}
+              </div>
+            </div>
+          )}
+          <div style={{ display: "flex", justifyContent: "center", margin: "8px 0 4px" }}>
+            <RadarChart candidate={candidate} size={340} compares={compares} />
+          </div>
+          {compares.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 12, marginBottom: 14 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                <div style={{ width: 20, height: 3, background: candidate.color, borderRadius: 2 }} />
+                <span style={{ fontSize: 11, fontWeight: 600, color: candidate.color }}>{candidate.name}</span>
+              </div>
+              {compares.map(function(c, i) {
+                const dp = ["4 3", "8 4", "2 4", "6 2 2 2", "10 4 2 4"];
+                return (
+                  <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                    <svg width="20" height="4"><line x1="0" y1="2" x2="20" y2="2" stroke={c.color} strokeWidth="2" strokeDasharray={dp[i % dp.length]} /></svg>
+                    <span style={{ fontSize: 11, fontWeight: 600, color: c.color }}>{c.name}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 12 }}>
+            {PILLARS.map(function(p) {
+              const dims = DIMENSIONS.filter(function(d) { return d.pillar === p.id; });
+              const pAvg = pillarAvg(candidate.scores, p.id);
+              return (
+                <div key={p.id} style={{ padding: "12px 14px", borderRadius: 8, background: p.color + "12", border: "1px solid " + p.color + "30" }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: p.color, textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 8 }}>{p.name} — {pAvg.toFixed(1)}</div>
+                  {dims.map(function(d) {
+                    return (
+                      <div key={d.id} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 5 }}>
+                        <div style={{ flex: 1, fontSize: 12, color: "#334155", fontWeight: 500 }}>{d.short}</div>
+                        <div style={{ width: 60, height: 5, background: "#e2e8f0", borderRadius: 3, overflow: "hidden" }}>
+                          <div style={{ height: "100%", width: (candidate.scores[d.id] || 0) * 10 + "%", background: p.color, borderRadius: 3, transition: "width 0.3s ease" }} />
+                        </div>
+                        <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b", width: 20, textAlign: "right", fontFamily: "monospace" }}>{candidate.scores[d.id] || 0}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+          {candidate.notes && (
+            <div style={{ fontSize: 13, color: "#475569", lineHeight: 1.6, padding: "10px 12px", background: "#f8fafc", borderRadius: 6, marginBottom: 14 }}>{candidate.notes}</div>
+          )}
+          <div style={{ display: "flex", gap: 8 }}>
+            <button onClick={function() { onEdit(candidate); }} style={{ fontSize: 12, fontWeight: 600, padding: "7px 16px", borderRadius: 6, border: "1px solid #e2e8f0", background: "#fff", color: "#475569", cursor: "pointer", fontFamily: "inherit" }}>Edit</button>
+            <button onClick={function() { onDelete(candidate.id); }} style={{ fontSize: 12, fontWeight: 600, padding: "7px 16px", borderRadius: 6, border: "1px solid #fecaca", background: "#fef2f2", color: "#dc2626", cursor: "pointer", fontFamily: "inherit" }}>Remove</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* === EDIT PANEL === */
+function EditPanel({ candidate, onSave, onCancel, usedColors }) {
+  const [draft, setDraft] = useState(function() { return Object.assign({}, candidate, { scores: Object.assign({}, candidate.scores) }); });
+  function setScore(dimId, val) { setDraft(function(d) { return Object.assign({}, d, { scores: Object.assign({}, d.scores, { [dimId]: val }) }); }); }
+
+  return (
+    <div style={{ position: "fixed", top: 0, right: 0, width: 400, maxWidth: "100vw", height: "100vh", background: "#fff", zIndex: 200, boxShadow: "-4px 0 24px rgba(0,0,0,.1)", display: "flex", flexDirection: "column" }}>
+      <div style={{ padding: "16px 20px 12px", borderBottom: "1px solid #e2e8f0", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: "#0f172a" }}>{candidate.id ? "Edit Candidate" : "Add Candidate"}</h3>
+        <button onClick={onCancel} style={{ background: "none", border: "none", fontSize: 18, cursor: "pointer", color: "#94a3b8" }}>✕</button>
+      </div>
+      <div style={{ flex: 1, overflowY: "auto", padding: "12px 20px 80px" }}>
+        <label style={labelSt}>Name</label>
+        <input value={draft.name} onChange={function(e) { setDraft(function(d) { return Object.assign({}, d, { name: e.target.value }); }); }} style={inputSt} placeholder="Full name" />
+        <label style={labelSt}>Color</label>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
+          {CANDIDATE_COLORS.map(function(c) {
+            return <div key={c} onClick={function() { setDraft(function(d) { return Object.assign({}, d, { color: c }); }); }} style={{
+              width: 24, height: 24, borderRadius: 6, background: c, cursor: "pointer",
+              opacity: draft.color === c ? 1 : 0.4, border: draft.color === c ? "2px solid #0f172a" : "2px solid transparent", transition: "all 0.15s ease",
+            }} />;
+          })}
+        </div>
+        <label style={labelSt}>Source Type</label>
+        <select value={draft.source} onChange={function(e) { setDraft(function(d) { return Object.assign({}, d, { source: e.target.value }); }); }} style={Object.assign({}, inputSt, { marginBottom: 12 })}>
+          {SOURCE_TYPES.map(function(s) { return <option key={s.id} value={s.id}>{s.label}</option>; })}
+        </select>
+        {PILLARS.map(function(p) {
+          const dims = DIMENSIONS.filter(function(d) { return d.pillar === p.id; });
+          return (
+            <div key={p.id} style={{ marginBottom: 16 }}>
+              <div style={{ fontSize: 11, fontWeight: 800, color: p.color, textTransform: "uppercase", letterSpacing: 0.6, paddingBottom: 6, borderBottom: "2px solid " + p.color + "20", marginBottom: 8 }}>{p.name}</div>
+              {dims.map(function(d) {
+                return (
+                  <div key={d.id} style={{ marginBottom: 10 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 2 }}>
+                      <span style={{ fontSize: 11, fontWeight: 600, color: "#334155" }}>{d.label}</span>
+                      <span style={{ fontSize: 11, fontWeight: 800, color: p.color, fontFamily: "monospace" }}>{draft.scores[d.id] || 0}</span>
+                    </div>
+                    <input type="range" min="0" max="10" step="1" value={draft.scores[d.id] || 0} onChange={function(e) { setScore(d.id, Number(e.target.value)); }} style={{ width: "100%", accentColor: p.color }} />
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 8, color: "#94a3b8", lineHeight: 1.3, marginTop: 1 }}>
+                      <span style={{ maxWidth: "45%" }}>{d.low}</span>
+                      <span style={{ maxWidth: "45%", textAlign: "right" }}>{d.high}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })}
+        <label style={labelSt}>Notes</label>
+        <textarea value={draft.notes || ""} onChange={function(e) { setDraft(function(d) { return Object.assign({}, d, { notes: e.target.value }); }); }} style={Object.assign({}, inputSt, { minHeight: 60, resize: "vertical" })} placeholder="Assessment notes, evidence..." />
+      </div>
+      <div style={{ padding: "12px 20px", borderTop: "1px solid #e2e8f0", display: "flex", gap: 8, justifyContent: "flex-end" }}>
+        <button onClick={onCancel} style={{ padding: "8px 16px", borderRadius: 6, border: "1px solid #e2e8f0", background: "#fff", color: "#475569", fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}>Cancel</button>
+        <button onClick={function() { onSave(draft); }} disabled={!draft.name.trim()} style={{
+          padding: "8px 16px", borderRadius: 6, border: "none",
+          background: draft.name.trim() ? "#1e293b" : "#cbd5e1", color: "#fff", fontSize: 12, fontWeight: 600,
+          cursor: draft.name.trim() ? "pointer" : "default", fontFamily: "inherit",
+        }}>{candidate.id ? "Save" : "Add Candidate"}</button>
+      </div>
+    </div>
+  );
+}
+
+/* === METHODOLOGY MODAL === */
+function MethodModal({ onClose }) {
+  return (
+    <div onClick={onClose} style={{ position: "fixed", top: 0, left: 0, right: 0, bottom: 0, background: "rgba(0,0,0,.4)", zIndex: 300, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+      <div onClick={function(e) { e.stopPropagation(); }} style={{ background: "#fff", borderRadius: 12, maxWidth: 560, width: "100%", maxHeight: "85vh", overflow: "auto", padding: "24px 28px", boxShadow: "0 20px 60px rgba(0,0,0,.2)" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+          <h2 style={{ fontSize: 18, fontWeight: 800, margin: 0, color: "#0f172a" }}>Methodology</h2>
+          <button onClick={onClose} style={{ background: "none", border: "none", fontSize: 20, cursor: "pointer", color: "#94a3b8" }}>✕</button>
+        </div>
+        <p style={pSt}>This tool profiles leadership candidates along a single strategic axis — from <strong>Operational Steady-State Manager</strong> to <strong>Transformative Change-Driving Leader</strong> — across 11 dimensions organised into 4 pillars.</p>
+        <p style={pSt}>It is designed for any context where multiple candidates are being assessed for a leadership role: executive hiring, board appointments, internal promotions, or succession planning. The goal is not to rank candidates but to map leadership archetypes and make comparative profiles visible.</p>
+        <h3 style={hdSt}>The Axis</h3>
+        <div style={blockSt}>
+          <div style={{ marginBottom: 8 }}><strong style={{ color: "#64748b" }}>0 — Operational Manager:</strong> Operates within established structures. Prioritises consensus, stability, process adherence, and incremental improvement.</div>
+          <div><strong style={{ color: "#1e293b" }}>10 — Transformative Leader:</strong> Drives structural change. Seeks institutional redesign, bold strategic bets, and visible leadership that reshapes the organisation.</div>
+        </div>
+        <h3 style={hdSt}>Pillars & Dimensions</h3>
+        {PILLARS.map(function(p) {
+          const dims = DIMENSIONS.filter(function(d) { return d.pillar === p.id; });
+          return (
+            <div key={p.id} style={Object.assign({}, blockSt, { borderLeft: "3px solid " + p.color })}>
+              <div style={{ fontSize: 12, fontWeight: 800, color: p.color, marginBottom: 6 }}>{p.name}</div>
+              {dims.map(function(d) {
+                return <div key={d.id} style={{ marginBottom: 4, fontSize: 11.5, lineHeight: 1.5 }}><strong>{d.label}:</strong> {d.low} → {d.high}</div>;
+              })}
+            </div>
+          );
+        })}
+        <h3 style={hdSt}>Scoring</h3>
+        <p style={pSt}>Each dimension is scored 0–10. The overall axis position is the mean of all 11 scores. Pillar averages are shown in the radar chart and breakdown bars.</p>
+        <h3 style={hdSt}>Radar Chart</h3>
+        <p style={pSt}>Dimensions are ordered by pillar to ensure adjacent items are thematically linked. The sequence flows from strategic direction → executive capacity → delivery & innovation → people & culture, creating a coherent circular structure. This ordering is fixed to prevent misleading visual comparisons.</p>
+        <h3 style={hdSt}>Sources</h3>
+        <p style={pSt}>Scoring can draw on interviews, direct observation, 360-degree feedback, portfolio review, or any combination. Source type is tracked per candidate entry to maintain transparency about the evidence base.</p>
+        <div style={{ padding: "10px 12px", background: "#fffbeb", borderRadius: 6, fontSize: 11, lineHeight: 1.5, color: "#92400e" }}>
+          <strong>Note:</strong> Leadership profiles are snapshots at a point in time. Reassess periodically as candidates develop and circumstances change.
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* === DIMENSION INFO MODAL === */
+function DimInfoModal({ onClose }) {
+  return (
+    <div onClick={onClose} style={{ position: "fixed", top: 0, left: 0, right: 0, bottom: 0, background: "rgba(0,0,0,.4)", zIndex: 300, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+      <div onClick={function(e) { e.stopPropagation(); }} style={{ background: "#fff", borderRadius: 12, maxWidth: 640, width: "100%", maxHeight: "85vh", overflow: "auto", padding: "24px 28px", boxShadow: "0 20px 60px rgba(0,0,0,.2)" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+          <h2 style={{ fontSize: 18, fontWeight: 800, margin: 0, color: "#0f172a" }}>Dimension Reference</h2>
+          <button onClick={onClose} style={{ background: "none", border: "none", fontSize: 20, cursor: "pointer", color: "#94a3b8" }}>✕</button>
+        </div>
+        <div style={{ display: "grid", gap: 10 }}>
+          {PILLARS.map(function(p) {
+            const dims = DIMENSIONS.filter(function(d) { return d.pillar === p.id; });
+            return (
+              <div key={p.id}>
+                <div style={{ fontSize: 12, fontWeight: 800, color: p.color, textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 6, paddingBottom: 4, borderBottom: "2px solid " + p.color + "20" }}>{p.name}</div>
+                {dims.map(function(d) {
+                  return (
+                    <div key={d.id} style={{ padding: "8px 10px", background: "#f8fafc", borderRadius: 6, marginBottom: 4 }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: "#0f172a", marginBottom: 4 }}>{d.label}</div>
+                      <div style={{ display: "flex", gap: 12, fontSize: 10.5, lineHeight: 1.4 }}>
+                        <div style={{ flex: 1 }}><span style={{ fontWeight: 700, color: "#94a3b8" }}>0:</span> <span style={{ color: "#64748b" }}>{d.low}</span></div>
+                        <div style={{ flex: 1 }}><span style={{ fontWeight: 700, color: "#1e293b" }}>10:</span> <span style={{ color: "#334155" }}>{d.high}</span></div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* === MAIN APP === */
+const STORAGE_KEY = "leadership-profiles";
+
+function saveToStorage(candidates) {
+  try { const data = { candidates: candidates, savedAt: new Date().toISOString() }; localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); return data.savedAt; }
+  catch (e) { return null; }
+}
+
+function loadFromStorage() {
+  try { const raw = localStorage.getItem(STORAGE_KEY); if (!raw) return null; return JSON.parse(raw); }
+  catch (e) { return null; }
+}
+
+function App() {
+  const [candidates, setCandidates] = useState(function() {
+    const saved = loadFromStorage();
+    if (saved && saved.candidates && saved.candidates.length > 0) return saved.candidates;
+    return SAMPLE_CANDIDATES;
+  });
+  const [selectedId, setSelectedId] = useState(null);
+  const [expandedId, setExpandedId] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [showMethod, setShowMethod] = useState(false);
+  const [showDimRef, setShowDimRef] = useState(false);
+  const [toast, setToast] = useState(null);
+  const [savedAt, setSavedAt] = useState(function() { const saved = loadFromStorage(); return saved ? saved.savedAt : null; });
+  const fileRef = useRef(null);
+  const cardRefs = useRef({});
+
+  function handleAxisClick(c) {
+    const newId = selectedId === c.id ? null : c.id;
+    setSelectedId(newId);
+    if (newId) {
+      setExpandedId(newId);
+      setTimeout(function() { const el = cardRefs.current[newId]; if (el) el.scrollIntoView({ behavior: "smooth", block: "center" }); }, 80);
+    }
+  }
+
+  function handleCardToggle(id) {
+    setExpandedId(function(prev) { return prev === id ? null : id; });
+    setSelectedId(function(prev) { return prev === id ? null : id; });
+  }
+
+  const isFirstRender = useRef(true);
+  useEffect(function() {
+    if (isFirstRender.current) { isFirstRender.current = false; return; }
+    const ts = saveToStorage(candidates);
+    if (ts) setSavedAt(ts);
+  }, [candidates]);
+
+  function showToast(msg) { setToast(msg); setTimeout(function() { setToast(null); }, 3000); }
+
+  function clearSavedData() {
+    try { localStorage.removeItem(STORAGE_KEY); } catch(e) {}
+    setCandidates(SAMPLE_CANDIDATES);
+    setSavedAt(null);
+    showToast("Saved data cleared — demo candidates restored");
+  }
+
+  function addCandidate() {
+    setEditing({
+      id: null, name: "", color: CANDIDATE_COLORS[candidates.length % CANDIDATE_COLORS.length],
+      source: "interview",
+      scores: DIMENSIONS.reduce(function(acc, d) { acc[d.id] = 5; return acc; }, {}),
+      notes: "",
+    });
+  }
+
+  function handleSave(draft) {
+    if (draft.id) { setCandidates(function(cs) { return cs.map(function(c) { return c.id === draft.id ? draft : c; }); }); }
+    else { const newC = Object.assign({}, draft, { id: "c" + Date.now() }); setCandidates(function(cs) { return [].concat(cs, [newC]); }); }
+    setEditing(null);
+    showToast(draft.id ? "Candidate updated" : "Candidate added");
+  }
+
+  function handleDelete(id) {
+    setCandidates(function(cs) { return cs.filter(function(c) { return c.id !== id; }); });
+    if (selectedId === id) setSelectedId(null);
+    showToast("Candidate removed");
+  }
+
+  function handleCSVUpload(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function(ev) {
+      const text = ev.target.result;
+      const imported = parseCSVImport(text);
+      if (imported && imported.length > 0) {
+        setCandidates(function(cs) { return [].concat(cs, imported); });
+        showToast("Imported " + imported.length + " candidate" + (imported.length > 1 ? "s" : ""));
+      } else { showToast("Could not parse CSV. Check format and try again."); }
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  }
+
+  return (
+    <div style={{ minHeight: "100vh", background: "#f8fafc", fontFamily: "'Helvetica Neue', system-ui, -apple-system, sans-serif", color: "#0f172a" }}>
+      <div style={{ background: "#fff", borderBottom: "1px solid #e2e8f0", padding: "20px 24px 16px" }}>
+        <div style={{ maxWidth: 900, margin: "0 auto" }}>
+          <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+            <div>
+              <h1 style={{ fontSize: 26, fontWeight: 800, margin: 0, color: "#0f172a", lineHeight: 1.2 }}>Leadership Profile Tool</h1>
+              <p style={{ fontSize: 14, color: "#64748b", margin: "6px 0 0", lineHeight: 1.5, maxWidth: 560 }}>
+                Map leadership candidates along the Operational–Transformative axis across 11 dimensions.
+              </p>
+            </div>
+            <div style={{ display: "flex", gap: 6, flexShrink: 0, flexWrap: "wrap" }}>
+              <button onClick={function() { setShowDimRef(true); }} style={topBtnSt}>Dimensions</button>
+              <button onClick={function() { setShowMethod(true); }} style={topBtnSt}>Methodology</button>
+              <button onClick={addCandidate} style={Object.assign({}, topBtnSt, { background: "#1e293b", color: "#fff", border: "none" })}>+ Add Candidate</button>
+              <input ref={fileRef} type="file" accept=".csv,.tsv,.txt" style={{ display: "none" }} onChange={handleCSVUpload} />
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 16, marginTop: 14, flexWrap: "wrap" }}>
+            {PILLARS.map(function(p) {
+              return (
+                <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <div style={{ width: 10, height: 10, borderRadius: 2, background: p.color }} />
+                  <span style={{ fontSize: 12, fontWeight: 600, color: p.color }}>{p.name}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+      <div style={{ maxWidth: 900, margin: "0 auto", padding: "24px 24px 48px" }}>
+        {candidates.length > 0 && (
+          <div style={{ background: "#fff", borderRadius: 12, padding: "24px 12px 36px", marginBottom: 24, border: "1px solid #e2e8f0" }}>
+            <AxisStrip candidates={candidates} onCandidateClick={handleAxisClick} selectedId={selectedId} />
+          </div>
+        )}
+        {candidates.length === 0 ? (
+          <div style={{ textAlign: "center", padding: "48px 24px", background: "#fff", borderRadius: 12, border: "1px dashed #cbd5e1" }}>
+            <div style={{ fontSize: 14, color: "#94a3b8", marginBottom: 12 }}>No candidates added yet</div>
+            <button onClick={addCandidate} style={{ padding: "10px 20px", borderRadius: 8, border: "none", background: "#1e293b", color: "#fff", fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}>Add First Candidate</button>
+          </div>
+        ) : (
+          <div style={{ display: "grid", gap: 10 }}>
+            {candidates.map(function(c) {
+              return <CandidateCard key={c.id} candidate={c} allCandidates={candidates} onEdit={function(c) { setEditing(c); }} onDelete={handleDelete} forceExpanded={expandedId === c.id} onToggle={handleCardToggle} cardRef={function(el) { cardRefs.current[c.id] = el; }} />;
+            })}
+          </div>
+        )}
+      </div>
+      <div style={{ maxWidth: 900, margin: "0 auto", padding: "0 24px 24px" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, padding: "14px 0", borderTop: "1px solid #e2e8f0", flexWrap: "wrap" }}>
+          <span style={{ fontSize: 12, color: "#94a3b8", fontWeight: 600 }}>Data:</span>
+          <button onClick={downloadCSVTemplate} style={footerBtnSt} title="Download an empty CSV template">↓ Download Template</button>
+          <button onClick={function() { if (fileRef.current) fileRef.current.click(); }} style={footerBtnSt} title="Upload a completed CSV">↑ Import CSV</button>
+          {candidates.length > 0 && (
+            <button onClick={function() { exportCandidatesCSV(candidates); }} style={footerBtnSt} title="Export all candidates as CSV">↓ Export Candidates</button>
+          )}
+        </div>
+        <div style={{ textAlign: "center", padding: "8px 0", fontSize: 12, color: "#94a3b8", fontWeight: 500, display: "flex", flexDirection: "column", alignItems: "center", gap: 6 }}>
+          {savedAt && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ fontSize: 11, color: "#94a3b8" }}>Auto-saved {new Date(savedAt).toLocaleString()}</span>
+              <button onClick={clearSavedData} style={{ fontSize: 11, fontWeight: 600, padding: "3px 10px", borderRadius: 4, border: "1px solid #e2e8f0", background: "#fff", color: "#94a3b8", cursor: "pointer", fontFamily: "inherit" }}>Clear saved data</button>
+            </div>
+          )}
+        </div>
+      </div>
+      {editing && (
+        <React.Fragment>
+          <div style={{ position: "fixed", top: 0, left: 0, right: 0, bottom: 0, background: "rgba(0,0,0,.2)", zIndex: 150 }} onClick={function() { setEditing(null); }} />
+          <EditPanel candidate={editing} onSave={handleSave} onCancel={function() { setEditing(null); }} usedColors={candidates.map(function(c) { return c.color; })} />
+        </React.Fragment>
+      )}
+      {showMethod && <MethodModal onClose={function() { setShowMethod(false); }} />}
+      {showDimRef && <DimInfoModal onClose={function() { setShowDimRef(false); }} />}
+      {toast && (
+        <div style={{ position: "fixed", bottom: 24, left: "50%", transform: "translateX(-50%)", background: "#1e293b", color: "#fff", padding: "10px 20px", borderRadius: 8, fontSize: 13, fontWeight: 600, zIndex: 400, boxShadow: "0 4px 16px rgba(0,0,0,.25)" }}>{toast}</div>
+      )}
+    </div>
+  );
+}
+
+const topBtnSt = { padding: "8px 16px", borderRadius: 6, border: "1px solid #e2e8f0", background: "#fff", color: "#475569", fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap" };
+const footerBtnSt = { padding: "6px 14px", borderRadius: 6, border: "1px solid #e2e8f0", background: "#fff", color: "#64748b", fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap" };
+const labelSt = { display: "block", fontSize: 10, fontWeight: 700, color: "#475569", textTransform: "uppercase", letterSpacing: 0.6, marginBottom: 4, marginTop: 10 };
+const inputSt = { width: "100%", padding: "8px 10px", borderRadius: 6, border: "1px solid #e2e8f0", fontSize: 13, color: "#0f172a", outline: "none", boxSizing: "border-box", fontFamily: "inherit", background: "#fff" };
+const pSt = { fontSize: 12, color: "#475569", lineHeight: 1.6, margin: "6px 0 10px" };
+const hdSt = { fontSize: 13, fontWeight: 800, color: "#0f172a", margin: "16px 0 8px", textTransform: "uppercase", letterSpacing: 0.5, borderTop: "1px solid #e2e8f0", paddingTop: 12 };
+const blockSt = { padding: "10px 12px", background: "#f8fafc", borderRadius: 6, fontSize: 11.5, lineHeight: 1.55, color: "#475569", marginBottom: 8 };
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
